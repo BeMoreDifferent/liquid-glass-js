@@ -32,14 +32,25 @@ const channel = (scale, rgb, result) =>
 // Browsers parse one SVG document per distinct filter URL, which dominates the cost of the
 // effect, so equal settings must yield the same URL.
 const filterCache = new Map();
+const NO_FILTER = { url: 'none', loaded: Promise.resolve() };
 
-/** CSS url() of the displacement filter; depends on the settings only, never on element size. */
+// Typed, so that CSS can transition blur changes. Throws if a second copy of this module runs.
+try {
+  CSS.registerProperty({ name: '--lg-blur', syntax: '<length>', inherits: true, initialValue: '2px' });
+} catch {}
+
+const nextFrame = () => new Promise(requestAnimationFrame);
+
+/**
+ * Displacement filter as { url, loaded }: a CSS url() and a promise for its decoded SVG.
+ * Depends on the settings only, never on element size.
+ */
 function displacementFilter(depth, strength, chromatic) {
   const key = `${depth}:${strength}:${chromatic}`;
-  let url = filterCache.get(key);
-  if (!url) {
+  let filter = filterCache.get(key);
+  if (!filter) {
     // feImage must not get x/y/width/height: it then fills the filter region (the element box).
-    url = `url('${svgUrl(`<svg xmlns="http://www.w3.org/2000/svg"><filter id="f" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">
+    const src = svgUrl(`<svg xmlns="http://www.w3.org/2000/svg"><filter id="f" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">
       <feImage preserveAspectRatio="none" href="${displacementMap(depth)}" result="map"/>
       ${chromatic
         ? channel(strength + chromatic * 2, [1, 0, 0], 'r')
@@ -47,17 +58,23 @@ function displacementFilter(depth, strength, chromatic) {
           + channel(strength, [0, 0, 1], 'b')
           + '<feBlend in="r" in2="g" mode="screen"/><feBlend in2="b" mode="screen"/>'
         : displace(strength)}
-    </filter></svg>`)}#f')`;
+    </filter></svg>`);
+    const img = new Image();
+    img.src = src;
+    filter = { url: `url('${src}#f')`, loaded: img.decode() };
+    filter.loaded.catch(() => {}); // elements then stay frosted
     // ponytail: wholesale clear bounds memory when a setting is animated; use an LRU if that ever thrashes
     if (filterCache.size >= 256) filterCache.clear();
-    filterCache.set(key, url);
+    filterCache.set(key, filter);
   }
-  return url;
+  return filter;
 }
 
 /**
  * <liquid-glass> — advanced "liquid glass" container or link with proper displacement effects.
  * Acts like a normal <div> (default) or <a> when `href` is present.
+ * Starts as frosted glass and fades to refracting glass once the filter has loaded. Browsers
+ * that cannot refract stay frosted; WebKit's native glass is used where available (see the CSS).
  *
  * Attributes:
  * - href, target, rel, download → link semantics (like <a>)
@@ -88,6 +105,8 @@ export class LiquidGlass extends HTMLElement {
       <div class="surface" part="surface"><slot></slot></div>
     `;
     this._surface = this.shadowRoot.querySelector('.surface');
+    const link = this.shadowRoot.querySelector('link');
+    this._styled = new Promise((done) => { link.onload = link.onerror = done; });
     this._onKeyDown = this._onKeyDown.bind(this);
     this._onClick = this._onClick.bind(this);
     this._onMouseEnter = this._onMouseEnter.bind(this);
@@ -135,7 +154,7 @@ export class LiquidGlass extends HTMLElement {
 
     if (needsAnchor && !isAnchor) {
       const a = document.createElement('a');
-      a.className = 'surface';
+      a.className = this._surface.className; // keeps "ready"
       a.setAttribute('part', 'surface');
       a.append(...this._moveSlot());
       this._surface.replaceWith(a);
@@ -143,7 +162,7 @@ export class LiquidGlass extends HTMLElement {
       this._surface.addEventListener('click', this._onClick);
     } else if (!needsAnchor && isAnchor) {
       const d = document.createElement('div');
-      d.className = 'surface';
+      d.className = this._surface.className;
       d.setAttribute('part', 'surface');
       d.append(...this._moveSlot());
       this._surface.replaceWith(d);
@@ -258,9 +277,9 @@ export class LiquidGlass extends HTMLElement {
 
   /** Check if advanced SVG filters are supported - compute once per class */
   _supportsAdvancedFilters() {
-    // Fast path - just check CSS support without DOM mutations
     try {
-      return CSS.supports('backdrop-filter', 'url(#x)');
+      // Only Chromium refracts. WebKit accepts url() here too, so CSS.supports alone is not enough
+      return /Chrom(e|ium)\//.test(navigator.userAgent) && CSS.supports('backdrop-filter', 'url(#x)');
     } catch {
       return false;
     }
@@ -290,14 +309,34 @@ export class LiquidGlass extends HTMLElement {
       this.style.removeProperty('--lg-scale');
     }
 
-    // Without support or displacement, rely on the blur fallback
-    const filter = this._advSupported && (strength > 0 || chromatic > 0)
-      ? displacementFilter(depth, strength, chromatic)
-      : 'none';
-    if (this._prev.filter !== filter) {
-      this.style.setProperty('--lg-filter', filter);
+    if (this._advSupported) {
+      const filter = strength > 0 || chromatic > 0
+        ? displacementFilter(depth, strength, chromatic)
+        : NO_FILTER;
+      if (this._prev.filter?.url !== filter.url) this._showGlass(filter);
+      this._prev.filter = filter;
     }
-    this._prev = { filter, blur };
+    this._prev.blur = blur;
+  }
+
+  /** Fade to frosted glass if needed, swap the filter unseen, then fade to clear glass */
+  async _showGlass(filter) {
+    const isStale = () => this._target !== filter;
+    this._target = filter;
+    this._surface.classList.remove('ready');
+    const fades = this._surface.getAnimations({ subtree: true }).filter((a) => a.transitionProperty === 'opacity');
+    await Promise.allSettled([this._styled, ...fades.map((a) => a.finished)]);
+    if (isStale()) return;
+    this.style.setProperty('--lg-filter', filter.url);
+    try {
+      await filter.loaded;
+    } catch {
+      return; // stay frosted
+    }
+    // Paint the frosted state with the new filter once, so the fade has a start and no gap
+    await nextFrame();
+    await nextFrame();
+    if (!isStale()) this._surface.classList.add('ready');
   }
 }
 

@@ -1,4 +1,15 @@
 /* liquid-glass.css */
+
+/* Linked from the page, this rule shows frosted glass before the script has run */
+liquid-glass:not(:defined) {
+  display: inline-block;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.1);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+}
+
 :host {
   --lg-blur: 16px;
   --lg-saturate: 1.12;
@@ -7,10 +18,13 @@
   --lg-bg: rgba(255, 255, 255, 0.1);
   --lg-border: rgba(255, 255, 255, 0.2);
   --lg-radius: 16px;
+  --lg-frost: 14px;
+  --lg-fade: .5s ease-out;
 
   display: inline-block;
   vertical-align: middle;
   outline: none;
+  transition: --lg-blur var(--lg-fade);
 }
 
 .surface {
@@ -20,35 +34,88 @@
   justify-content: center;
   text-decoration: none;
   border-radius: var(--lg-radius);
-  background: var(--lg-bg);
   border: 1px solid var(--lg-border);
-  box-shadow:
-    0 10px 30px rgba(0,0,0,.12),
-    inset 0 1px 0 rgba(255,255,255,.25);
-  /* Blur fallback first, then advanced filter if supported */
+  box-shadow: 0 10px 30px rgba(0,0,0,.12);
+  color: inherit;
+  z-index: 0; /* keeps the layers below behind the content only */
+  transition: border-color .2s ease;
+}
+
+/*
+ * Two layers, because backdrop-filter cannot interpolate to a url() filter:
+ * ::before is frosted glass and fades out, ::after is refracting glass and fades in.
+ * Never put filter or opacity on .surface: the layers would lose the page behind them.
+ */
+.surface::before,
+.surface::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  background-color: var(--lg-tint, var(--lg-bg));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.25);
+  transition:
+    opacity var(--lg-fade),
+    background-color var(--lg-fade),
+    box-shadow var(--lg-fade),
+    -webkit-backdrop-filter var(--lg-fade),
+    backdrop-filter var(--lg-fade);
+}
+
+.surface::before {
+  -webkit-backdrop-filter: blur(var(--lg-frost)) saturate(var(--lg-saturate)) contrast(var(--lg-contrast)) brightness(var(--lg-brightness));
+  backdrop-filter: blur(var(--lg-frost)) saturate(var(--lg-saturate)) contrast(var(--lg-contrast)) brightness(var(--lg-brightness));
+}
+
+.surface::after {
+  opacity: 0;
+  transition-property: opacity, background-color;
   backdrop-filter:
-    blur(var(--lg-blur, 2px))
+    blur(var(--lg-blur))
     saturate(var(--lg-saturate))
     contrast(var(--lg-contrast))
     brightness(var(--lg-brightness))
     var(--lg-filter, none);
-  -webkit-backdrop-filter:
-    blur(var(--lg-blur, 2px))
-    saturate(var(--lg-saturate))
-    contrast(var(--lg-contrast))
-    brightness(var(--lg-brightness));
-  color: inherit;
 }
 
-:host([disabled]) .surface,
-.surface[aria-disabled="true"] {
+/* Only Chromium gets here: the script adds "ready" once the displacement filter has loaded */
+.surface.ready::before {
+  background-color: transparent;
+  box-shadow: inset 0 1px 0 transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.surface.ready::after { opacity: 1; }
+
+/* WebKit's own Liquid Glass; only web views with the private useSystemAppearance setting have it */
+@supports (-apple-visual-effect: -apple-system-glass-material) {
+  .surface::before { display: none; }
+  .surface::after {
+    opacity: 1;
+    background: none;
+    box-shadow: none;
+    backdrop-filter: none; /* does not combine with the native material */
+    -apple-visual-effect: -apple-system-glass-material;
+  }
+}
+
+:host([interactive]:hover) { --lg-tint: color-mix(in srgb, var(--lg-bg), white 8%); }
+:host([interactive]:active) { --lg-tint: color-mix(in srgb, var(--lg-bg), black 8%); }
+
+:host([disabled]) .surface {
   cursor: not-allowed;
-  opacity: .6;
   pointer-events: none;
 }
-
-:host([interactive]:hover) .surface { filter: brightness(1.03); }
-:host([interactive]:active) .surface { filter: brightness(.98) contrast(1.03); }
+:host([disabled]) slot {
+  /* a box, so that opacity applies; mirrors the layout of .surface */
+  display: inline-flex;
+  align-items: inherit;
+  justify-content: inherit;
+  opacity: .6;
+}
 
 /* Focus ring */
 :host(:focus-visible) .surface,
@@ -65,9 +132,15 @@
 
 /* Respect reduced transparency */
 @media (prefers-reduced-transparency: reduce) {
-  .surface {
-    backdrop-filter: blur(8px);
+  .surface::after { display: none; }
+  .surface::before,
+  .surface.ready::before {
     -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
     background: color-mix(in oklab, canvas 92%, white 8%);
   }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :host { --lg-fade: 0s; }
 }

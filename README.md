@@ -126,6 +126,8 @@ liquid-glass {
     --lg-bg: rgba(255, 255, 255, 0.15);
     --lg-border: rgba(255, 255, 255, 0.3);
     --lg-radius: 20px;
+    --lg-frost: 14px;           /* blur of the frosted state */
+    --lg-fade: .5s ease-out;    /* fade between frosted and clear glass */
 }
 ```
 
@@ -136,14 +138,24 @@ liquid-glass {
 - ✅ Safari 14+
 - ✅ Edge 88+
 
-**Note**: Advanced displacement effects require modern browsers with SVG filter support. The library gracefully falls back to blur-only effects on older browsers.
+`<liquid-glass>` picks the best effect the browser can show:
+
+| Browser | Effect |
+|---------|--------|
+| WebKit with `-apple-visual-effect: -apple-system-glass-material` | Apple's native Liquid Glass |
+| Chrome, Edge and other Chromium browsers | Frosted glass first, then a smooth fade to refracting glass once the filter has loaded |
+| Safari, Firefox and others | Frosted glass |
+
+Apple keeps the native material private: it needs the `useSystemAppearance` setting of a `WKWebView`, so regular Safari shows frosted glass. With the native material, `strength`, `depth`, `blur` and `chromatic` have no effect.
+
+Link `liquid-glass.css` in the page's `<head>`, so that elements are frosted before the script has run.
 
 ## Performance
 
 - One displacement filter per combination of `strength`, `depth` and `chromatic`, shared by all elements of any size
 - No JavaScript work on resize: the browser fits the displacement map to the element
 - A single displacement pass unless `chromatic` is set
-- Animating `strength`, `depth` or `chromatic` is expensive, because each new value needs a new filter
+- Changing `strength`, `depth` or `chromatic` fades through frosted glass to the new look; `blur` changes smoothly. Avoid changing the first three on every frame, because each new value needs a new filter
 
 ## Accessibility
 

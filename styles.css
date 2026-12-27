@@ -94,6 +94,17 @@ h2 {
     inset 0 1px 0 rgba(255,255,255,.25);
 }
 
+/* WebKit's own Liquid Glass, see liquid-glass.css */
+@supports (-apple-visual-effect: -apple-system-glass-material) {
+  .liquid-glass {
+    background: none;
+    box-shadow: none; /* the material would cover the shadow's area too */
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    -apple-visual-effect: -apple-system-glass-material;
+  }
+}
+
 .liquid-glass:hover {
   filter: brightness(1.03);
   transform: translateY(-2px);
@@ -115,9 +126,14 @@ liquid-glass {
   display: inline-block;
 }
 
+/* The surface has this padding later; before that it is on the element, to avoid a jump */
+liquid-glass:not(:defined),
 liquid-glass::part(surface) {
   padding: 1rem 1.5rem;
-  transition: all 0.2s ease;
+}
+
+liquid-glass::part(surface) {
+  transition: transform 0.2s ease;
 }
 
 liquid-glass:hover::part(surface) {

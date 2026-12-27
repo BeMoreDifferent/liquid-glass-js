@@ -16,19 +16,34 @@ const make = (attrs, width) => {
   return el;
 };
 const filter = (el) => el.style.getPropertyValue('--lg-filter');
+const surface = (el) => el.shadowRoot.querySelector('.surface');
+const glassOpacity = (el) => +getComputedStyle(surface(el), '::after').opacity;
+const until = async (cond, msg) => {
+  for (const end = performance.now() + 5000; !cond(); await new Promise((r) => setTimeout(r, 10))) {
+    assert(performance.now() < end, msg);
+  }
+};
+const settled = (el, url) => until(() => (!url || filter(el) === url) && glassOpacity(el) === 1
+  && !surface(el).getAnimations({ subtree: true }).length, 'glass must appear');
 const passes = (el) => decodeURIComponent(filter(el)).split('<feDisplacementMap').length - 1;
 try {
   assert(CSS.supports('backdrop-filter', 'url(#x)'), 'browser does not parse url() in backdrop-filter');
   const a = make({}, 100), b = make({}, 400), c = make({ chromatic: 20 }, 100);
+  assert(!filter(a) && !surface(a).matches('.ready'), 'must start frosted');
+  await until(() => glassOpacity(a) > 0 && glassOpacity(a) < 1, 'glass must fade in, not pop in');
+  await Promise.all([a, b, c].map((el) => settled(el)));
+  assert(getComputedStyle(surface(a), '::before').backdropFilter === 'none', 'frosted layer must cost nothing once hidden');
   assert(filter(a) && filter(a) === filter(b), 'different sizes must share one filter');
   assert(passes(a) === 1 && passes(c) === 3, 'three displacement passes only with chromatic');
   const before = filter(a);
   a.setAttribute('strength', '50');
-  assert(filter(a) !== before, 'changing strength must change the filter');
+  assert(filter(a) === before && !surface(a).matches('.ready'), 'must return to frosted before swapping the filter');
+  await until(() => filter(a) !== before, 'changing strength must change the filter');
+  assert(glassOpacity(a) === 0, 'filter must be swapped while hidden');
   a.removeAttribute('strength');
-  assert(filter(a) === before, 'restoring strength must restore the filter');
+  await settled(a, before);
   a.setAttribute('strength', '0');
-  assert(filter(a) === 'none', 'strength 0 must disable displacement');
+  await settled(a, 'none');
   c.setAttribute('blur', '7');
   assert(c.style.getPropertyValue('--lg-blur') === '7px', 'blur must update');
   const d = make({ interactive: '' }, 100);

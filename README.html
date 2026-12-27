@@ -201,6 +201,8 @@
     --lg-bg: rgba(255, 255, 255, 0.15);
     --lg-border: rgba(255, 255, 255, 0.3);
     --lg-radius: 20px;
+    --lg-frost: 14px;           /* blur of the frosted state */
+    --lg-fade: .5s ease-out;    /* fade between frosted and clear glass */
 }
 </code></pre>
 
@@ -213,7 +215,14 @@
 <li>✅ Edge 88+</li>
 </ul>
 
-<p><strong>Note</strong>: Advanced displacement effects require modern browsers with SVG filter support. The library gracefully falls back to blur-only effects on older browsers.</p>
+<p><code>&lt;liquid-glass&gt;</code> picks the best effect the browser can show:</p>
+<ul>
+<li>WebKit with <code>-apple-visual-effect: -apple-system-glass-material</code>: Apple's native Liquid Glass</li>
+<li>Chrome, Edge and other Chromium browsers: frosted glass first, then a smooth fade to refracting glass once the filter has loaded</li>
+<li>Safari, Firefox and others: frosted glass</li>
+</ul>
+<p>Apple keeps the native material private: it needs the <code>useSystemAppearance</code> setting of a <code>WKWebView</code>, so regular Safari shows frosted glass. With the native material, <code>strength</code>, <code>depth</code>, <code>blur</code> and <code>chromatic</code> have no effect.</p>
+<p>Link <code>liquid-glass.css</code> in the page's <code>&lt;head&gt;</code>, so that elements are frosted before the script has run.</p>
 
 <h2 id="performance">Performance</h2>
 
@@ -221,7 +230,7 @@
 <li>One displacement filter per combination of <code>strength</code>, <code>depth</code> and <code>chromatic</code>, shared by all elements of any size</li>
 <li>No JavaScript work on resize: the browser fits the displacement map to the element</li>
 <li>A single displacement pass unless <code>chromatic</code> is set</li>
-<li>Animating <code>strength</code>, <code>depth</code> or <code>chromatic</code> is expensive, because each new value needs a new filter</li>
+<li>Changing <code>strength</code>, <code>depth</code> or <code>chromatic</code> fades through frosted glass to the new look; <code>blur</code> changes smoothly. Avoid changing the first three on every frame, because each new value needs a new filter</li>
 </ul>
 
 <h2 id="accessibility">Accessibility</h2>
