@@ -140,10 +140,10 @@ liquid-glass {
 
 ## Performance
 
-- Optimized with ResizeObserver for efficient updates
-- RequestAnimationFrame-coalesced filter updates
-- Minimal DOM mutations
-- Lazy filter generation
+- One displacement filter per combination of `strength`, `depth` and `chromatic`, shared by all elements of any size
+- No JavaScript work on resize: the browser fits the displacement map to the element
+- A single displacement pass unless `chromatic` is set
+- Animating `strength`, `depth` or `chromatic` is expensive, because each new value needs a new filter
 
 ## Accessibility
 

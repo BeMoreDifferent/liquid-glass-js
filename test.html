@@ -1,0 +1,43 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>liquid-glass self-check</title>
+<!-- Serve the folder over HTTP and open this page in Chromium. -->
+<pre id="out">running</pre>
+<script type="module">
+import './liquid-glass.js';
+const out = document.getElementById('out');
+const assert = (ok, msg) => { if (!ok) throw new Error(msg); };
+const make = (attrs, width) => {
+  const el = document.createElement('liquid-glass');
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  el.style.width = width + 'px';
+  el.textContent = 'x';
+  document.body.append(el);
+  return el;
+};
+const filter = (el) => el.style.getPropertyValue('--lg-filter');
+const passes = (el) => decodeURIComponent(filter(el)).split('<feDisplacementMap').length - 1;
+try {
+  assert(CSS.supports('backdrop-filter', 'url(#x)'), 'browser does not parse url() in backdrop-filter');
+  const a = make({}, 100), b = make({}, 400), c = make({ chromatic: 20 }, 100);
+  assert(filter(a) && filter(a) === filter(b), 'different sizes must share one filter');
+  assert(passes(a) === 1 && passes(c) === 3, 'three displacement passes only with chromatic');
+  const before = filter(a);
+  a.setAttribute('strength', '50');
+  assert(filter(a) !== before, 'changing strength must change the filter');
+  a.removeAttribute('strength');
+  assert(filter(a) === before, 'restoring strength must restore the filter');
+  a.setAttribute('strength', '0');
+  assert(filter(a) === 'none', 'strength 0 must disable displacement');
+  c.setAttribute('blur', '7');
+  assert(c.style.getPropertyValue('--lg-blur') === '7px', 'blur must update');
+  const d = make({ interactive: '' }, 100);
+  let clicks = 0;
+  d.addEventListener('click', (e) => { if (e.target === d) clicks++; });
+  d.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+  assert(clicks > 0, 'Enter must activate an interactive element');
+  out.textContent = 'PASS';
+} catch (e) {
+  out.textContent = 'FAIL: ' + e.message;
+}
+</script>

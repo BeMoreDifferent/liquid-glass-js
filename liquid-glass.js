@@ -1,4 +1,60 @@
 /** @module LiquidGlass */
+
+const svgUrl = (svg) => 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
+
+/**
+ * Displacement map without intrinsic size: the browser lays it out at the size of the
+ * filtered element, so the px-based rim stays constant and one map fits every element.
+ */
+const displacementMap = (depth) => svgUrl(`<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%">
+  <style>.mix { mix-blend-mode: screen; }</style>
+  <defs>
+    <linearGradient id="Y" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#0F0"/><stop offset="1" stop-color="#000"/></linearGradient>
+    <linearGradient id="X"><stop offset="0" stop-color="#F00"/><stop offset="1" stop-color="#000"/></linearGradient>
+  </defs>
+  <rect width="100%" height="100%" fill="#808080"/>
+  <g filter="blur(2px)">
+    <rect width="100%" height="100%" fill="#000080"/>
+    <rect width="100%" height="3" fill="#0F0" class="mix"/>
+    <rect y="3" width="100%" style="height:calc(100% - 6px)" fill="url(#Y)" class="mix"/>
+    <rect width="3" height="100%" fill="#F00" class="mix"/>
+    <rect x="3" height="100%" style="width:calc(100% - 6px)" fill="url(#X)" class="mix"/>
+    <rect x="${depth}" y="${depth}" style="width:calc(100% - ${2 * depth}px);height:calc(100% - ${2 * depth}px)" fill="#808080" rx="16" filter="blur(${depth}px)"/>
+  </g>
+</svg>`);
+
+const displace = (scale) =>
+  `<feDisplacementMap in="SourceGraphic" in2="map" scale="${scale}" xChannelSelector="R" yChannelSelector="G"/>`;
+
+const channel = (scale, rgb, result) =>
+  `${displace(scale)}<feColorMatrix values="${rgb[0]} 0 0 0 0  0 ${rgb[1]} 0 0 0  0 0 ${rgb[2]} 0 0  0 0 0 1 0" result="${result}"/>`;
+
+// Browsers parse one SVG document per distinct filter URL, which dominates the cost of the
+// effect, so equal settings must yield the same URL.
+const filterCache = new Map();
+
+/** CSS url() of the displacement filter; depends on the settings only, never on element size. */
+function displacementFilter(depth, strength, chromatic) {
+  const key = `${depth}:${strength}:${chromatic}`;
+  let url = filterCache.get(key);
+  if (!url) {
+    // feImage must not get x/y/width/height: it then fills the filter region (the element box).
+    url = `url('${svgUrl(`<svg xmlns="http://www.w3.org/2000/svg"><filter id="f" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">
+      <feImage preserveAspectRatio="none" href="${displacementMap(depth)}" result="map"/>
+      ${chromatic
+        ? channel(strength + chromatic * 2, [1, 0, 0], 'r')
+          + channel(strength + chromatic, [0, 1, 0], 'g')
+          + channel(strength, [0, 0, 1], 'b')
+          + '<feBlend in="r" in2="g" mode="screen"/><feBlend in2="b" mode="screen"/>'
+        : displace(strength)}
+    </filter></svg>`)}#f')`;
+    // ponytail: wholesale clear bounds memory when a setting is animated; use an LRU if that ever thrashes
+    if (filterCache.size >= 256) filterCache.clear();
+    filterCache.set(key, url);
+  }
+  return url;
+}
+
 /**
  * <liquid-glass> — advanced "liquid glass" container or link with proper displacement effects.
  * Acts like a normal <div> (default) or <a> when `href` is present.
@@ -36,9 +92,6 @@ export class LiquidGlass extends HTMLElement {
     this._onClick = this._onClick.bind(this);
     this._onMouseEnter = this._onMouseEnter.bind(this);
     this._onMouseLeave = this._onMouseLeave.bind(this);
-    this._resizeObserver = null;
-    this._updateFilter = this._updateFilter.bind(this);
-    this._pending = false;
     this._prev = {};
     
     // Compute support once per class, not per instance
@@ -46,9 +99,6 @@ export class LiquidGlass extends HTMLElement {
       LiquidGlass._advSupported = this._supportsAdvancedFilters();
     }
     this._advSupported = LiquidGlass._advSupported;
-    
-    // Stable filter ID per element (no Date.now/random per resize)
-    this._filterId = `lg-${Math.random().toString(36).slice(2)}`;
   }
 
   connectedCallback() {
@@ -58,19 +108,6 @@ export class LiquidGlass extends HTMLElement {
     this._surface.addEventListener('click', this._onClick);
     this._setupInteractionListeners();
     
-    // rAF-coalesced resize observer to prevent cascades of updates
-    if (window.ResizeObserver) {
-      this._resizeObserver = new ResizeObserver(() => {
-        if (this._pending) return;
-        this._pending = true;
-        requestAnimationFrame(() => {
-          this._pending = false;
-          this._updateFilter();
-        });
-      });
-      this._resizeObserver.observe(this);
-    }
-    
     // Initial filter update
     this._updateFilter();
   }
@@ -79,10 +116,6 @@ export class LiquidGlass extends HTMLElement {
     this.removeEventListener('keydown', this._onKeyDown);
     this._surface.removeEventListener('click', this._onClick);
     this._removeInteractionListeners();
-    
-    if (this._resizeObserver) {
-      this._resizeObserver.disconnect();
-    }
   }
 
   attributeChangedCallback(name, oldValue, newValue) {
@@ -223,134 +256,6 @@ export class LiquidGlass extends HTMLElement {
     return value ? parseFloat(value) : defaultValue;
   }
 
-  /** Create displacement map SVG */
-  _getDisplacementMap({ height, width, radius, depth }) {
-    const svg = `<svg height="${height}" width="${width}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">
-      <style>
-          .mix { mix-blend-mode: screen; }
-      </style>
-      <defs>
-          <linearGradient 
-            id="Y-${this._filterId}" 
-            x1="0" 
-            x2="0" 
-            y1="${Math.ceil((radius / height) * 15)}%" 
-            y2="${Math.floor(100 - (radius / height) * 15)}%">
-              <stop offset="0%" stop-color="#0F0" />
-              <stop offset="100%" stop-color="#000" />
-          </linearGradient>
-          <linearGradient 
-            id="X-${this._filterId}" 
-            x1="${Math.ceil((radius / width) * 15)}%" 
-            x2="${Math.floor(100 - (radius / width) * 15)}%"
-            y1="0" 
-            y2="0">
-              <stop offset="0%" stop-color="#F00" />
-              <stop offset="100%" stop-color="#000" />
-          </linearGradient>
-      </defs>
-
-      <rect x="0" y="0" height="${height}" width="${width}" fill="#808080" />
-      <g filter="blur(2px)">
-        <rect x="0" y="0" height="${height}" width="${width}" fill="#000080" />
-        <rect
-            x="0"
-            y="0"
-            height="${height}"
-            width="${width}"
-            fill="url(#Y-${this._filterId})"
-            class="mix"
-        />
-        <rect
-            x="0"
-            y="0"
-            height="${height}"
-            width="${width}"
-            fill="url(#X-${this._filterId})"
-            class="mix"
-        />
-        <rect
-            x="${depth}"
-            y="${depth}"
-            height="${height - 2 * depth}"
-            width="${width - 2 * depth}"
-            fill="#808080"
-            rx="${radius}"
-            ry="${radius}"
-            filter="blur(${depth}px)"
-        />
-      </g>
-    </svg>`;
-
-    return "data:image/svg+xml;utf8," + encodeURIComponent(svg);
-  }
-
-  /** Create displacement filter */
-  _getDisplacementFilter({ height, width, radius, depth, strength, chromaticAberration }) {
-    const svg = `<svg height="${height}" width="${width}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">
-      <defs>
-          <filter id="displace-${this._filterId}" color-interpolation-filters="sRGB">
-              <feImage x="0" y="0" height="${height}" width="${width}" href="${this._getDisplacementMap({
-      height,
-      width,
-      radius,
-      depth,
-    })}" result="displacementMap" />
-              <feDisplacementMap
-                  transform-origin="center"
-                  in="SourceGraphic"
-                  in2="displacementMap"
-                  scale="${strength + chromaticAberration * 2}"
-                  xChannelSelector="R"
-                  yChannelSelector="G"
-              />
-              <feColorMatrix
-              type="matrix"
-              values="1 0 0 0 0
-                      0 0 0 0 0
-                      0 0 0 0 0
-                      0 0 0 1 0"
-              result="displacedR"
-                      />
-              <feDisplacementMap
-                  in="SourceGraphic"
-                  in2="displacementMap"
-                  scale="${strength + chromaticAberration}"
-                  xChannelSelector="R"
-                  yChannelSelector="G"
-              />
-              <feColorMatrix
-              type="matrix"
-              values="0 0 0 0 0
-                      0 1 0 0 0
-                      0 0 0 0 0
-                      0 0 0 1 0"
-              result="displacedG"
-                      />
-              <feDisplacementMap
-                      in="SourceGraphic"
-                      in2="displacementMap"
-                      scale="${strength}"
-                      xChannelSelector="R"
-                      yChannelSelector="G"
-                  />
-                  <feColorMatrix
-                  type="matrix"
-                  values="0 0 0 0 0
-                          0 0 0 0 0
-                          0 0 1 0 0
-                          0 0 0 1 0"
-                  result="displacedB"
-                          />
-                <feBlend in="displacedR" in2="displacedG" mode="screen"/>
-                <feBlend in2="displacedB" mode="screen"/>
-          </filter>
-      </defs>
-    </svg>`;
-
-    return "data:image/svg+xml;utf8," + encodeURIComponent(svg) + "#displace-" + this._filterId;
-  }
-
   /** Check if advanced SVG filters are supported - compute once per class */
   _supportsAdvancedFilters() {
     // Fast path - just check CSS support without DOM mutations
@@ -361,18 +266,13 @@ export class LiquidGlass extends HTMLElement {
     }
   }
 
-  /** Update the filter based on current element size and attributes */
-  _updateFilter(force = false) {
-    const rect = this.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
+  /** Update the filter based on current attributes; size changes need no work */
+  _updateFilter() {
+    if (!this.isConnected) return; // connectedCallback runs it
 
-    // Quantize to integers to avoid thrash while dragging
-    const height = Math.round(rect.height);
-    const width = Math.round(rect.width);
-    const radius = 16; // Default radius
     const depth = this._getNumberAttribute('depth', 10);
     const strength = this._getNumberAttribute('strength', 100);
-    const chromaticAberration = this._getNumberAttribute('chromatic', 0);
+    const chromatic = this._getNumberAttribute('chromatic', 0);
     const blur = this._getNumberAttribute('blur', 2);
 
     // Only touch CSS if changed
@@ -390,29 +290,14 @@ export class LiquidGlass extends HTMLElement {
       this.style.removeProperty('--lg-scale');
     }
 
-    // Skip heavy work if nothing relevant changed
-    const key = `${width}x${height}:${depth}:${strength}:${chromaticAberration}`;
-    if (!force && this._prev.key === key) return;
-    this._prev = { key, blur };
-
-    // Only apply advanced displacement filter if supported
-    if (this._advSupported && (strength > 0 || chromaticAberration > 0)) {
-      // Create and inject the filter (using stable filter ID)
-      const filterUrl = this._getDisplacementFilter({
-        height,
-        width,
-        radius,
-        depth,
-        strength,
-        chromaticAberration,
-      });
-
-      // Update the CSS custom property with the advanced filter
-      this.style.setProperty('--lg-filter', `url('${filterUrl}')`);
-    } else {
-      // Clear the advanced filter, rely on blur fallback
-      this.style.setProperty('--lg-filter', 'none');
+    // Without support or displacement, rely on the blur fallback
+    const filter = this._advSupported && (strength > 0 || chromatic > 0)
+      ? displacementFilter(depth, strength, chromatic)
+      : 'none';
+    if (this._prev.filter !== filter) {
+      this.style.setProperty('--lg-filter', filter);
     }
+    this._prev = { filter, blur };
   }
 }
 

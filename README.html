@@ -218,10 +218,10 @@
 <h2 id="performance">Performance</h2>
 
 <ul>
-<li>Optimized with ResizeObserver for efficient updates</li>
-<li>RequestAnimationFrame-coalesced filter updates</li>
-<li>Minimal DOM mutations</li>
-<li>Lazy filter generation</li>
+<li>One displacement filter per combination of <code>strength</code>, <code>depth</code> and <code>chromatic</code>, shared by all elements of any size</li>
+<li>No JavaScript work on resize: the browser fits the displacement map to the element</li>
+<li>A single displacement pass unless <code>chromatic</code> is set</li>
+<li>Animating <code>strength</code>, <code>depth</code> or <code>chromatic</code> is expensive, because each new value needs a new filter</li>
 </ul>
 
 <h2 id="accessibility">Accessibility</h2>
